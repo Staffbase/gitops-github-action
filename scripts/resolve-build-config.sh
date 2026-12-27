@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Resolves platforms, tags and buildx outputs for the Docker build step.
 #
-# With multiarch-mode unset this is a pass-through of the caller's inputs, so the
-# single-arch behaviour is unchanged. With multiarch-mode="build" the runner's own
+# With multiarch-mode unset the caller's platforms and tags pass through, and the
+# image is pushed with zstd-compressed layers unless docker-build-outputs is set
+# or docker-build-compression is gzip. With multiarch-mode="build" the runner's own
 # architecture decides the platform (never emulation) and the image is pushed by
 # digest only — the tags are applied later by merge-manifests.sh on the merge job.
 #
@@ -10,7 +11,8 @@
 # Optional env vars: INPUT_MULTIARCH_MODE, INPUT_DOCKER_BUILD_PLATFORMS,
 #                    INPUT_DOCKER_BUILD_OUTPUTS, INPUT_TAG_LIST, INPUT_PUSH,
 #                    INPUT_DOCKER_REGISTRY, INPUT_DOCKER_IMAGE,
-#                    INPUT_DOCKER_BUILD_NO_CACHE, INPUT_DOCKER_BUILD_CACHE_ROTATION
+#                    INPUT_DOCKER_BUILD_NO_CACHE, INPUT_DOCKER_BUILD_CACHE_ROTATION,
+#                    INPUT_DOCKER_BUILD_COMPRESSION, INPUT_DOCKER_BUILD_COMPRESSION_LEVEL
 #
 # Outputs (via GITHUB_OUTPUT): arch, platforms, tags, build_outputs,
 #                             cache_suffix, cache_from, cache_to
@@ -28,6 +30,27 @@ if [[ "$MODE" != "" && "$MODE" != "build" && "$MODE" != "merge" ]]; then
   log_error "Invalid multiarch-mode '${MODE}'. Expected '', 'build' or 'merge'."
   exit 1
 fi
+
+# zstd layers are smaller and decompress faster than buildx's gzip default.
+# force-compression re-compresses the base image layers too, otherwise most of
+# the image stays gzip. Docker has no zstd media type, so it needs OCI types.
+# COMPRESSION is appended verbatim to the image output; empty keeps gzip.
+COMPRESSION=""
+case "${INPUT_DOCKER_BUILD_COMPRESSION:-zstd}" in
+  zstd)
+    LEVEL="${INPUT_DOCKER_BUILD_COMPRESSION_LEVEL:-9}"
+    if [[ ! "$LEVEL" =~ ^[0-9]+$ ]] || (( 10#$LEVEL > 22 )); then
+      log_error "docker-build-compression-level must be a number from 0 to 22."
+      exit 1
+    fi
+    COMPRESSION=",compression=zstd,compression-level=${LEVEL},force-compression=true,oci-mediatypes=true"
+    ;;
+  gzip) ;;
+  *)
+    log_error "docker-build-compression must be 'zstd' or 'gzip'."
+    exit 1
+    ;;
+esac
 
 ARCH=""
 case "${RUNNER_ARCH:-}" in
@@ -53,8 +76,14 @@ if [[ "$MODE" == "build" ]]; then
   # keep the plain build and let the tags apply as usual.
   if [[ "${INPUT_PUSH:-}" == "true" ]]; then
     TAGS=""
-    BUILD_OUTPUTS="type=image,name=${INPUT_DOCKER_REGISTRY}/${INPUT_DOCKER_IMAGE},push-by-digest=true,name-canonical=true,push=true"
+    BUILD_OUTPUTS="type=image,name=${INPUT_DOCKER_REGISTRY}/${INPUT_DOCKER_IMAGE},push-by-digest=true,name-canonical=true,push=true${COMPRESSION}"
   fi
+fi
+
+# Only a push needs the compressed layers; a build-only run (feature branches)
+# keeps buildx's default of exporting nothing.
+if [[ -z "$BUILD_OUTPUTS" && -n "$COMPRESSION" && "${INPUT_PUSH:-}" == "true" ]]; then
+  BUILD_OUTPUTS="type=image,push=true${COMPRESSION}"
 fi
 
 echo "Build platforms: ${PLATFORMS}"
