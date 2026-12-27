@@ -46,19 +46,19 @@ teardown() {
   assert_output_value "build_outputs" ""
 }
 
-@test "gzip compression keeps buildx's default outputs" {
+@test "gzip compression re-compresses zstd layers, so older clients can pull" {
   export INPUT_DOCKER_BUILD_COMPRESSION="gzip"
   run "$SCRIPT"
   assert_success
-  assert_output_value "build_outputs" ""
+  assert_output_value "build_outputs" "type=image,push=true,compression=gzip,force-compression=true"
 }
 
-@test "gzip compression pushes by digest without compression options in build mode" {
+@test "gzip compression forces gzip on the push-by-digest output in build mode" {
   export INPUT_DOCKER_BUILD_COMPRESSION="gzip"
   export INPUT_MULTIARCH_MODE="build"
   run "$SCRIPT"
   assert_success
-  assert_output_value "build_outputs" "type=image,name=registry.example.com/private/my-service,push-by-digest=true,name-canonical=true,push=true"
+  assert_output_value "build_outputs" "type=image,name=registry.example.com/private/my-service,push-by-digest=true,name-canonical=true,push=true,compression=gzip,force-compression=true"
 }
 
 @test "zstd compression level is configurable" {
@@ -81,6 +81,15 @@ teardown() {
   run "$SCRIPT"
   assert_failure
   assert_output --partial "docker-build-compression must be 'zstd' or 'gzip'"
+}
+
+@test "custom docker-build-outputs skip the unused compression settings" {
+  export INPUT_DOCKER_BUILD_OUTPUTS="type=registry,push=true"
+  export INPUT_DOCKER_BUILD_COMPRESSION="lz4"
+  export INPUT_DOCKER_BUILD_COMPRESSION_LEVEL="23"
+  run "$SCRIPT"
+  assert_success
+  assert_output_value "build_outputs" "type=registry,push=true"
 }
 
 @test "default mode keeps custom docker-build-outputs" {

@@ -2,9 +2,9 @@
 # Resolves platforms, tags and buildx outputs for the Docker build step.
 #
 # With multiarch-mode unset the caller's platforms and tags pass through, and the
-# image is pushed with zstd-compressed layers unless docker-build-outputs is set
-# or docker-build-compression is gzip. With multiarch-mode="build" the runner's own
-# architecture decides the platform (never emulation) and the image is pushed by
+# image is pushed with zstd-compressed layers (or forced gzip with
+# docker-build-compression=gzip) unless docker-build-outputs is set. With
+# multiarch-mode="build" the runner's own architecture decides the platform (never emulation) and the image is pushed by
 # digest only — the tags are applied later by merge-manifests.sh on the merge job.
 #
 # Required env vars: RUNNER_ARCH
@@ -32,25 +32,31 @@ if [[ "$MODE" != "" && "$MODE" != "build" && "$MODE" != "merge" ]]; then
 fi
 
 # zstd layers are smaller and decompress faster than buildx's gzip default.
-# force-compression re-compresses the base image layers too, otherwise most of
-# the image stays gzip. Docker has no zstd media type, so it needs OCI types.
-# COMPRESSION is appended verbatim to the image output; empty keeps gzip.
+# force-compression re-compresses layers that use another compression (base
+# image layers, cached layers), otherwise the image keeps them: mostly gzip for
+# zstd, and zstd layers that old clients cannot pull for gzip. Docker has no
+# zstd media type, so zstd needs OCI types. COMPRESSION is appended verbatim to
+# the image output. Custom docker-build-outputs ignore these settings.
 COMPRESSION=""
-case "${INPUT_DOCKER_BUILD_COMPRESSION:-zstd}" in
-  zstd)
-    LEVEL="${INPUT_DOCKER_BUILD_COMPRESSION_LEVEL:-9}"
-    if [[ ! "$LEVEL" =~ ^[0-9]+$ ]] || (( 10#$LEVEL > 22 )); then
-      log_error "docker-build-compression-level must be a number from 0 to 22."
+if [[ -z "$BUILD_OUTPUTS" ]]; then
+  case "${INPUT_DOCKER_BUILD_COMPRESSION:-zstd}" in
+    zstd)
+      LEVEL="${INPUT_DOCKER_BUILD_COMPRESSION_LEVEL:-9}"
+      if [[ ! "$LEVEL" =~ ^[0-9]+$ ]] || (( 10#$LEVEL > 22 )); then
+        log_error "docker-build-compression-level must be a number from 0 to 22."
+        exit 1
+      fi
+      COMPRESSION=",compression=zstd,compression-level=${LEVEL},force-compression=true,oci-mediatypes=true"
+      ;;
+    gzip)
+      COMPRESSION=",compression=gzip,force-compression=true"
+      ;;
+    *)
+      log_error "docker-build-compression must be 'zstd' or 'gzip'."
       exit 1
-    fi
-    COMPRESSION=",compression=zstd,compression-level=${LEVEL},force-compression=true,oci-mediatypes=true"
-    ;;
-  gzip) ;;
-  *)
-    log_error "docker-build-compression must be 'zstd' or 'gzip'."
-    exit 1
-    ;;
-esac
+      ;;
+  esac
+fi
 
 ARCH=""
 case "${RUNNER_ARCH:-}" in
@@ -82,7 +88,7 @@ fi
 
 # Only a push needs the compressed layers; a build-only run (feature branches)
 # keeps buildx's default of exporting nothing.
-if [[ -z "$BUILD_OUTPUTS" && -n "$COMPRESSION" && "${INPUT_PUSH:-}" == "true" ]]; then
+if [[ -z "$BUILD_OUTPUTS" && "${INPUT_PUSH:-}" == "true" ]]; then
   BUILD_OUTPUTS="type=image,push=true${COMPRESSION}"
 fi
 

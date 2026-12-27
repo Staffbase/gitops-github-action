@@ -217,7 +217,9 @@ with:
 
 BuildKit groups the levels into steps (`0`–`2`, `3`–`5`, `6`–`9`, `10`–`17`, `18`–`22`); levels within one
 step give the same result. The level isn't part of BuildKit's cache key, so a changed level only applies to layers
-that are rebuilt. The settings are ignored when `docker-build-outputs` is set; add the compression options there yourself.
+that are rebuilt. `gzip` also re-compresses zstd layers, such as those of a base image built with zstd, so older clients
+can pull the result. The settings are ignored when `docker-build-outputs` is set; add the compression options
+there yourself.
 
 ### Multi-Arch Images
 

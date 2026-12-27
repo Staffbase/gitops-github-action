@@ -64,7 +64,7 @@ inputs:
     required: false
     default: ''
   docker-build-compression:
-    description: "Layer compression of the pushed image: 'zstd' (default) or 'gzip'. zstd re-compresses all layers, base image layers included, and needs Docker Engine 23+ or containerd 1.5+ to pull. Ignored when docker-build-outputs is set."
+    description: "Layer compression of the pushed image: 'zstd' (default) or 'gzip'. Both re-compress base image layers that use the other compression. zstd needs Docker Engine 23+ or containerd 1.5+ to pull. Ignored when docker-build-outputs is set."
     required: false
     default: 'zstd'
   docker-build-compression-level:
