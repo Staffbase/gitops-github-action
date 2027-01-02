@@ -63,8 +63,16 @@ inputs:
     description: "Rotate the GitHub Actions layer cache so OS package layers (apt/apk upgrade) are refreshed. Empty (default) keeps one cache forever; 'weekly' starts a fresh cache scope each ISO week. Ignored when docker-build-no-cache is true."
     required: false
     default: ''
+  docker-build-compression:
+    description: "Layer compression of the pushed image: 'zstd' (default) or 'gzip'. Both re-compress base image layers that use the other compression. zstd needs Docker Engine 23+ or containerd 1.5+ to pull. Ignored when docker-build-outputs is set."
+    required: false
+    default: 'zstd'
+  docker-build-compression-level:
+    description: "zstd compression level, 0-22. Higher levels give smaller images but slower builds; they do not slow down pulls. BuildKit groups the levels into steps (0-2, 3-5, 6-9, 10-17, 18-22); levels within one step give the same result. Ignored for gzip and when docker-build-outputs is set."
+    required: false
+    default: '9'
   docker-build-outputs:
-    description: "Custom output destinations (e.g., type=registry,push=true,compression=zstd,force-compression=true). When set, this replaces the default push behavior - include push=true if pushing is desired."
+    description: "Custom output destinations (e.g., type=registry,push=true,compression=zstd,force-compression=true). When set, this replaces the default push behavior and the docker-build-compression settings - include push=true if pushing is desired."
     required: false
   multiarch-mode:
     description: "Multi-arch build mode. Empty (default) keeps the single-arch behaviour. 'build' builds only the runner's native platform and pushes it by digest — run it once per architecture in a job matrix. 'merge' combines those digests into one multi-arch image, applies the tags and runs the GitOps/Upwind steps. See README 'Multi-Arch Images'."
@@ -179,6 +187,8 @@ runs:
         INPUT_DOCKER_BUILD_OUTPUTS: ${{ inputs.docker-build-outputs }}
         INPUT_DOCKER_BUILD_NO_CACHE: ${{ inputs.docker-build-no-cache }}
         INPUT_DOCKER_BUILD_CACHE_ROTATION: ${{ inputs.docker-build-cache-rotation }}
+        INPUT_DOCKER_BUILD_COMPRESSION: ${{ inputs.docker-build-compression }}
+        INPUT_DOCKER_BUILD_COMPRESSION_LEVEL: ${{ inputs.docker-build-compression-level }}
         INPUT_DOCKER_REGISTRY: ${{ steps.preparation.outputs.primary_registry }}
         INPUT_DOCKER_IMAGE: ${{ inputs.docker-image }}
         INPUT_TAG_LIST: ${{ steps.preparation.outputs.tag_list }}

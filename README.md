@@ -19,6 +19,16 @@ leave `gitops-dev`, `gitops-stage` and `gitops-prod` undefined, then those steps
 
 ## Upgrading
 
+### From v11 to v12
+
+Images are now pushed with zstd-compressed layers instead of gzip (see [Layer compression](#layer-compression)).
+Clients older than Docker Engine 23.0 or containerd 1.5 can't pull them. To keep gzip, set:
+
+```yaml
+with:
+  docker-build-compression: 'gzip'
+```
+
 ### From v8 to v9
 
 The `docker-registry` input was renamed to `docker-registries` to support [pushing to multiple registries](#multiple-registries).
@@ -187,6 +197,30 @@ cache. Unlike `docker-build-no-cache`, the fresh cache is written back, so the n
 stale layers again. It is off by default, and `docker-build-no-cache: 'true'` takes precedence. A repo that is
 not built for a week still keeps its old image; trigger a scheduled build for those.
 
+### Layer compression
+
+Images are pushed with zstd-compressed layers at level 9. They are about 15% smaller than with gzip and
+decompress about six times faster, so pods start faster on nodes that don't have the image yet. The base image
+layers are re-compressed too (`force-compression=true`), and the image uses OCI media types, because Docker's
+media types have no zstd variant.
+
+Docker Engine 23.0+, containerd 1.5+, CRI-O and Podman pull zstd images. There is no fallback to gzip: older
+clients, and scanners or tools that unpack layers themselves, fail with an unsupported media type error. Check the
+tools that pull your image before you upgrade.
+
+```yaml
+with:
+  docker-build-compression-level: '19' # smaller image, slower build; pulls stay as fast
+  # or keep gzip:
+  docker-build-compression: 'gzip'
+```
+
+BuildKit groups the levels into steps (`0`–`2`, `3`–`5`, `6`–`9`, `10`–`17`, `18`–`22`); levels within one
+step give the same result. The level isn't part of BuildKit's cache key, so a changed level only applies to layers
+that are rebuilt. `gzip` also re-compresses zstd layers, such as those of a base image built with zstd, so older clients
+can pull the result. The settings are ignored when `docker-build-outputs` is set; add the compression options
+there yourself.
+
 ### Multi-Arch Images
 
 Our recovery/failover regions have no ARM capacity, so images deployed there must ship both `linux/amd64` and `linux/arm64`. The action never cross-compiles or emulates: each architecture is built natively on its own runner, and the results are combined into one manifest list afterwards.
@@ -299,6 +333,9 @@ Notes:
 | `docker-build-provenance`   | Generate [provenance](https://docs.docker.com/build/attestations/slsa-provenance/) attestation for the build                   | `false`                                              |
 | `docker-build-no-cache`    | Re-execute Dockerfile steps and skip external cache import/export. Base images are always checked for updates. | `false` |
 | `docker-build-cache-rotation` | Rotate the layer cache scope: `weekly` starts a fresh cache each ISO week (refreshes apt/apk layers). Empty keeps one cache. Ignored with `docker-build-no-cache: true`. | `''` |
+| `docker-build-compression` | Layer compression of the pushed image: `zstd` or `gzip`. Ignored when `docker-build-outputs` is set. See [Layer compression](#layer-compression) | `zstd` |
+| `docker-build-compression-level` | zstd compression level, `0`–`22`. Ignored for `gzip` and when `docker-build-outputs` is set | `9` |
+| `docker-build-outputs`      | Custom buildx output destinations. Replaces the default push and the compression settings; include `push=true` to push | |
 | `docker-disable-retagging`  | Disables retagging of existing images and run a new build instead                                                              | `false`                                              |
 | `deployment-annotations`    | Stamp deployment-tracking annotations (`deploy.staffbase.com/*`) onto updated GitOps manifests. See [Deployment tracking annotations](#deployment-tracking-annotations) | `false`                     |
 | `deployment-domain`         | Key namespace for deployment-tracking metadata. Used verbatim for annotation keys (`<domain>/...`) and reversed to reverse-DNS for label keys (`com.staffbase.deploy.*`) | `deploy.staffbase.com`  |

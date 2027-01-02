@@ -26,17 +26,70 @@ teardown() {
   teardown_common
 }
 
-# --- default (single-arch) mode is a pass-through ---
+# --- default (single-arch) mode ---
 
-@test "default mode passes inputs through unchanged" {
+@test "default mode pushes zstd-compressed layers at level 9" {
   run "$SCRIPT"
   assert_success
   assert_output_value "platforms" "linux/amd64"
   assert_output_value "tags" "registry.example.com/private/my-service:dev-abcdef12"
-  assert_output_value "build_outputs" ""
+  assert_output_value "build_outputs" "type=image,push=true,compression=zstd,compression-level=9,force-compression=true,oci-mediatypes=true"
   assert_output_value "cache_suffix" ""
   assert_output_value "cache_from" "type=gha"
   assert_output_value "cache_to" "type=gha,mode=max"
+}
+
+@test "default mode without push exports nothing, so layers are not re-compressed" {
+  export INPUT_PUSH="false"
+  run "$SCRIPT"
+  assert_success
+  assert_output_value "build_outputs" ""
+}
+
+@test "gzip compression re-compresses zstd layers, so older clients can pull" {
+  export INPUT_DOCKER_BUILD_COMPRESSION="gzip"
+  run "$SCRIPT"
+  assert_success
+  assert_output_value "build_outputs" "type=image,push=true,compression=gzip,force-compression=true"
+}
+
+@test "gzip compression forces gzip on the push-by-digest output in build mode" {
+  export INPUT_DOCKER_BUILD_COMPRESSION="gzip"
+  export INPUT_MULTIARCH_MODE="build"
+  run "$SCRIPT"
+  assert_success
+  assert_output_value "build_outputs" "type=image,name=registry.example.com/private/my-service,push-by-digest=true,name-canonical=true,push=true,compression=gzip,force-compression=true"
+}
+
+@test "zstd compression level is configurable" {
+  export INPUT_DOCKER_BUILD_COMPRESSION_LEVEL="19"
+  run "$SCRIPT"
+  assert_success
+  assert_output_value "build_outputs" "type=image,push=true,compression=zstd,compression-level=19,force-compression=true,oci-mediatypes=true"
+}
+
+@test "invalid compression settings fail" {
+  for level in 23 -1 abc; do
+    export INPUT_DOCKER_BUILD_COMPRESSION_LEVEL="$level"
+    run "$SCRIPT"
+    assert_failure
+    assert_output --partial "docker-build-compression-level must be a number from 0 to 22"
+  done
+
+  unset INPUT_DOCKER_BUILD_COMPRESSION_LEVEL
+  export INPUT_DOCKER_BUILD_COMPRESSION="lz4"
+  run "$SCRIPT"
+  assert_failure
+  assert_output --partial "docker-build-compression must be 'zstd' or 'gzip'"
+}
+
+@test "custom docker-build-outputs skip the unused compression settings" {
+  export INPUT_DOCKER_BUILD_OUTPUTS="type=registry,push=true"
+  export INPUT_DOCKER_BUILD_COMPRESSION="lz4"
+  export INPUT_DOCKER_BUILD_COMPRESSION_LEVEL="23"
+  run "$SCRIPT"
+  assert_success
+  assert_output_value "build_outputs" "type=registry,push=true"
 }
 
 @test "default mode keeps custom docker-build-outputs" {
@@ -62,7 +115,7 @@ teardown() {
   assert_output_value "arch" "amd64"
   assert_output_value "platforms" "linux/amd64"
   assert_output_value "tags" ""
-  assert_output_value "build_outputs" "type=image,name=registry.example.com/private/my-service,push-by-digest=true,name-canonical=true,push=true"
+  assert_output_value "build_outputs" "type=image,name=registry.example.com/private/my-service,push-by-digest=true,name-canonical=true,push=true,compression=zstd,compression-level=9,force-compression=true,oci-mediatypes=true"
   assert_output_value "cache_suffix" ",scope=amd64"
   assert_output_value "cache_from" "type=gha,scope=amd64"
   assert_output_value "cache_to" "type=gha,mode=max,scope=amd64"
